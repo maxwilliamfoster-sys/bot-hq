@@ -4,10 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runSchedule } from "../src/schedule.js";
 import { postingGaps } from "../src/rules.js";
-import { parseZernioPosts } from "../src/watch/zernio.js";
+import { parseZernioPosts, spaceNextDue } from "../src/watch/zernio.js";
 import { BOTS, BOT_IDS } from "../src/bots.js";
 import { makeEnv } from "./helpers.js";
-import { getState } from "../src/settings.js";
+import { getState, setState } from "../src/settings.js";
 
 const okFetch = async () => new Response(null, { status: 201 });
 const ctx = { waitUntil() {} };
@@ -51,6 +51,17 @@ test("Niche House posts (@iluvgarry, formerly @ihatepercys) are tracked as bot n
   ] });
   assert.deepEqual(parsed.map(p => [p.id, p.bot]), [["n1", "niche"], ["n2", "niche"]]);
   assert.ok(BOT_IDS.includes("niche") && BOTS.niche.planned === 1);
+});
+
+test("Space Edits' posts with a TikTok sound are filed under space, and its two queues don't overwrite each other", async () => {
+  const e = await env({ ZERNIO_API_KEY: "k" });
+  await setState(e.DB, "space_next_due", ahead(9));                 // Buffer's queue
+  await runSchedule({}, e, ctx, zernio({ posts: [post("s1", "published", ago(2), "mcfiddler.bob"),
+    post("s2", "scheduled", ahead(4), "mcfiddler.bob")], analytics: [] }), NOW);
+  assert.equal((await e.DB.prepare("SELECT bot FROM posts WHERE id = 'space:s1'").first("bot")), "space");
+  assert.equal(await getState(e.DB, "space_next_due"), ahead(9));
+  assert.equal(await spaceNextDue(e.DB, NOW), ahead(4));
+  assert.equal(await spaceNextDue(e.DB, new Date(Date.parse(ahead(5)))), ahead(9));
 });
 
 test("hourly poll files each account's posts, queue and views under the right bot", async () => {

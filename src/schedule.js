@@ -6,7 +6,7 @@ import { ukParts, valueAtAge, doingWell, postingGaps, stuckPosts, lowPosting, vi
 import { getState, setState } from "./settings.js";
 import { checkRuns } from "./watch/runs.js";
 import { pollStats } from "./watch/stats.js";
-import { pollZernio, pollZernioViews } from "./watch/zernio.js";
+import { pollZernio, pollZernioViews, spaceNextDue } from "./watch/zernio.js";
 import { thinPlan } from "./thin.js";
 import { refreshGate } from "./watch/gate.js";
 import { weeklyRadarCheck } from "./radar.js";
@@ -223,7 +223,7 @@ async function checkGaps(env, db, now) {
     .bind(new Date(now.getTime() - 7 * 24 * H).toISOString()).first("x"));
   const ctx = { chessLinked, bcfFeedAt: (await getState(db, "bcf_polled_at")) || null,
     bcfNextDue: (await getState(db, "bcf_next_due")) || null,
-    spaceNextDue: (await getState(db, "space_next_due")) || null,
+    spaceNextDue: await spaceNextDue(db, now),
     eagleFeedAt: (await getState(db, "eagle_polled_at")) || null,
     eagleNextDue: (await getState(db, "eagle_next_due")) || null,
     percFeedAt: (await getState(db, "perc_polled_at")) || null,

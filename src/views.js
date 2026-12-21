@@ -3,6 +3,7 @@
 import { BOTS, BOT_IDS, PC_BOTS } from "./bots.js";
 import { ukParts } from "./rules.js";
 import { getState } from "./settings.js";
+import { spaceNextDue } from "./watch/zernio.js";
 
 const H = 3600e3;
 
@@ -77,7 +78,7 @@ export async function liveData(db, now = new Date()) {
   }
   const runs = await latestRuns(db);
   const escapeDue = (await getState(db, "escape_next_due")) || null;
-  const spaceDue = (await getState(db, "space_next_due")) || null;
+  const spaceDue = await spaceNextDue(db);
   const eagleDue = (await getState(db, "eagle_next_due")) || null;
   const percDue = (await getState(db, "perc_next_due")) || null;
   const pcDue = {};                   // PC bots say when their next post is due in their heartbeat

@@ -1,7 +1,7 @@
 // Eagle Eyes and Perc Cruncher post through Zernio (one shared workspace), not Buffer. Hourly: what went out,
 // what failed, what is queued, so a scheduled post that never appears gets noticed (nothing in the bots checks
 // after scheduling). Posts are split by the TikTok account they go to.
-import { setState } from "../settings.js";
+import { getState, setState } from "../settings.js";
 import { insertPost, snapshotStmt } from "./stats.js";
 
 const API = "https://zernio.com/api/v1";
@@ -13,8 +13,17 @@ const UNSENT = new Set(["scheduled", "publishing"]);
 // TikTok username on Zernio -> bot. A post with no username is Eagle Eyes (the only account until 6 Nov 2026);
 // any other account isn't ours to watch.
 export const ZERNIO_ACCOUNTS = { "eagle.eyez.levelz": "eagle", "perc.cruncher": "perc",
+  "mcfiddler.bob": "space",            // Space Edits' posts with a TikTok sound (Dec 2026); its others still go through Buffer
   "iluvgarry": "niche", "ihatepercys": "niche" };   // niche house: renamed @ihatepercys -> @iluvgarry
-export const ZERNIO_BOTS = ["eagle", "perc", "niche"];
+export const ZERNIO_BOTS = ["eagle", "perc", "niche", "space"];
+// Space also has a Buffer queue, which owns space_next_due: its Zernio queue gets its own key.
+const dueKey = bot => (bot === "space" ? "space_zernio_next_due" : `${bot}_next_due`);
+
+// Space's next post, whichever queue it is in: the soonest one still to come.
+export async function spaceNextDue(db, now = new Date()) {
+  const due = [await getState(db, "space_next_due"), await getState(db, dueKey("space"))].filter(Boolean).sort();
+  return due.find(d => Date.parse(d) > now.getTime()) || due.at(-1) || null;
+}
 
 async function zernioJson(env, fetchFn, path) {
   const res = await fetchFn(`${API}${path}`, { headers: { authorization: `Bearer ${env.ZERNIO_API_KEY}` } });
@@ -54,7 +63,7 @@ export async function pollZernio(env, db, fetchFn = fetch, now = new Date()) {
   const queued = posts.filter(p => UNSENT.has(p.status) && p.due);
   for (const bot of ZERNIO_BOTS) {
     const ahead = queued.filter(p => p.bot === bot).map(p => p.due).filter(d => Date.parse(d) > now.getTime()).sort();
-    await setState(db, `${bot}_next_due`, ahead[0] || "");
+    await setState(db, dueKey(bot), ahead[0] || "");
     await setState(db, `${bot}_polled_at`, now.toISOString());
   }
   const failed = posts.filter(p => FAILED.has(p.status) && p.due && now.getTime() - Date.parse(p.due) < NEWS_H * 3600e3);
