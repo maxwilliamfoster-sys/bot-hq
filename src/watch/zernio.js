@@ -14,14 +14,15 @@ const UNSENT = new Set(["scheduled", "publishing"]);
 // any other account isn't ours to watch.
 export const ZERNIO_ACCOUNTS = { "eagle.eyez.levelz": "eagle", "perc.cruncher": "perc",
   "mcfiddler.bob": "space",            // Space Edits' posts with a TikTok sound (Dec 2026); its others still go through Buffer
+  "buriedcasefiles": "bcf",            // Buried's videos with a TikTok sound (Dec 2026), same workspace
   "5lmvill": "escape",                 // Escape Cup's match videos with a TikTok sound (Dec 2026), on the family workspace
   "iluvgarry": "niche", "ihatepercys": "niche" };   // niche house: renamed @ihatepercys -> @iluvgarry
 export const ZERNIO_BOTS = ["eagle", "perc", "niche", "space"];
-// The family's Zernio workspace has its own key (ZERNIO_API_KEY_FAMILY) and only Escape Cup on it.
-export const FAMILY_BOTS = ["escape"];
+// The family's Zernio workspace has its own key (ZERNIO_API_KEY_FAMILY) and only Escape Cup and Buried on it.
+export const FAMILY_BOTS = ["escape", "bcf"];
 export const familyEnv = env => ({ ...env, ZERNIO_API_KEY: env.ZERNIO_API_KEY_FAMILY });
-// Space and Escape also have a Buffer queue, which owns <bot>_next_due: their Zernio queue gets its own key.
-const TWO_QUEUES = new Set(["space", "escape"]);
+// Space, Escape and Buried also have a Buffer queue, which owns <bot>_next_due: their Zernio queue gets its own key.
+const TWO_QUEUES = new Set(["space", "escape", "bcf"]);
 const dueKey = bot => (TWO_QUEUES.has(bot) ? `${bot}_zernio_next_due` : `${bot}_next_due`);
 
 // The next post of a bot with two queues, whichever it is in: the soonest one still to come.
@@ -79,7 +80,7 @@ export async function pollZernio(env, db, fetchFn = fetch, now = new Date(), bot
     const ahead = queued.filter(p => p.bot === bot).map(p => p.due).filter(d => Date.parse(d) > now.getTime()).sort();
     await setState(db, dueKey(bot), ahead[0] || "");
     if (bot === "escape") await setState(db, "escape_zernio_pending", ahead.length);
-    await setState(db, `${bot}_polled_at`, now.toISOString());
+    await setState(db, bot === "bcf" ? "bcf_zernio_polled_at" : `${bot}_polled_at`, now.toISOString());   // bcf_polled_at is Buffer's
   }
   const failed = posts.filter(p => FAILED.has(p.status) && p.due && now.getTime() - Date.parse(p.due) < NEWS_H * 3600e3);
   return { newPosts, failed, queued: queued.map(p => ({ bot: p.bot, due: p.due })) };

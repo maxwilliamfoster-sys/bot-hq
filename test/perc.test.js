@@ -90,6 +90,18 @@ test("Escape Cup's sound posts come from the family Zernio key only, with views,
   assert.deepEqual([...new Set(keys)].sort(), ["fam", "own"]);
 });
 
+test("Buried's sound posts are filed under bcf and don't hide its Buffer queue or feed time", async () => {
+  const e = await env({ ZERNIO_API_KEY_FAMILY: "fam" });
+  await setState(e.DB, "bcf_next_due", ahead(9));
+  await setState(e.DB, "bcf_polled_at", ago(5));                    // Buffer's last good read
+  await runSchedule({}, e, ctx, zernio({ posts: [post("b1", "published", ago(2), "buriedcasefiles"),
+    post("b2", "scheduled", ahead(4), "buriedcasefiles")], analytics: [] }), NOW);
+  assert.equal(await e.DB.prepare("SELECT bot FROM posts WHERE id = 'bcf:b1'").first("bot"), "bcf");
+  assert.equal(await nextDue(e.DB, "bcf", NOW), ahead(4));
+  assert.equal(await getState(e.DB, "bcf_next_due"), ahead(9));
+  assert.equal(await getState(e.DB, "bcf_polled_at"), ago(5));
+});
+
 test("without the family key Escape Cup works from Buffer alone", async () => {
   const e = await env({ ZERNIO_API_KEY: "own" });
   await runSchedule({}, e, ctx, zernio({ posts: [post("e1", "published", ago(2), "5lmvill")] }), NOW);
