@@ -191,7 +191,7 @@ export function postingGaps(lastPostAt, escapePending, now = new Date(), ctx = {
   queueGap("space", "Space Edits", "Buffer", ctx.bcfFeedAt, ctx.spaceNextDue, SPACE_GAP_H);
   queueGap("eagle", "Eagle Eyes", "Zernio", ctx.eagleFeedAt, ctx.eagleNextDue, EAGLE_GAP_H);
   queueGap("perc", "Perc Cruncher", "Zernio", ctx.percFeedAt, ctx.percNextDue, PERC_GAP_H, "2 a day");
-  if (escapePending === 0) gap("escape", "Escape Cup: nothing is scheduled in Buffer",
+  if (escapePending === 0) gap("escape", "Escape Cup: nothing is scheduled",
     "Check the Escape Cup scheduling runs (Buffer key, or every render failing the gates).");
   return out;
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runSchedule } from "../src/schedule.js";
 import { postingGaps } from "../src/rules.js";
-import { parseZernioPosts, spaceNextDue } from "../src/watch/zernio.js";
+import { escapePending, nextDue, parseZernioPosts, spaceNextDue } from "../src/watch/zernio.js";
 import { BOTS, BOT_IDS } from "../src/bots.js";
 import { makeEnv } from "./helpers.js";
 import { getState, setState } from "../src/settings.js";
@@ -62,6 +62,39 @@ test("Space Edits' posts with a TikTok sound are filed under space, and its two 
   assert.equal(await getState(e.DB, "space_next_due"), ahead(9));
   assert.equal(await spaceNextDue(e.DB, NOW), ahead(4));
   assert.equal(await spaceNextDue(e.DB, new Date(Date.parse(ahead(5)))), ahead(9));
+});
+
+test("Escape Cup's sound posts come from the family Zernio key only, with views, queue and failures", async () => {
+  const keys = [];
+  const fam = zernio({ posts: [post("e1", "published", ago(2), "5lmvill"), post("e2", "scheduled", ahead(4), "5lmvill"),
+    post("e3", "failed", ago(3), "5lmvill"), { _id: "e4", status: "published", scheduledFor: ago(1), platforms: [{ platform: "tiktok" }] }],
+    analytics: [{ latePostId: "e1", analytics: { views: 77 } }] });
+  const own = zernio({ posts: [post("g1", "published", ago(2), "perc.cruncher")], analytics: [] });
+  const fetchFn = async (url, o) => {
+    if (!url.includes("zernio.com")) return new Response(null, { status: 201 });
+    const key = o.headers.authorization.slice(7);
+    keys.push(key);
+    return (key === "fam" ? fam : own)(url);
+  };
+  const e = await env({ ZERNIO_API_KEY: "own", ZERNIO_API_KEY_FAMILY: "fam" });
+  await setState(e.DB, "escape_next_due", ahead(9));                // Buffer's queue
+  await runSchedule({}, e, ctx, fetchFn, NOW);
+  const ids = (await e.DB.prepare("SELECT id FROM posts ORDER BY id").all()).results.map(r => r.id);
+  assert.deepEqual(ids, ["escape:e1", "perc:g1"]);                  // e4 has no username: not filed as Eagle Eyes
+  assert.equal(await e.DB.prepare("SELECT views FROM snapshots WHERE post_id = 'escape:e1'").first("views"), 77);
+  assert.equal(await nextDue(e.DB, "escape", NOW), ahead(4));
+  assert.equal(await escapePending(e, e.DB, 0, NOW), 1);            // empty in Buffer, one waiting on Zernio: no alarm
+  assert.equal(await escapePending(e, e.DB, null, NOW), null);
+  assert.equal(await escapePending(e, e.DB, 0, new Date(NOW.getTime() + 4 * 3600e3)), null);
+  assert.equal((await events(e, "kind = 'post_failed'"))[0].bot, "escape");
+  assert.deepEqual([...new Set(keys)].sort(), ["fam", "own"]);
+});
+
+test("without the family key Escape Cup works from Buffer alone", async () => {
+  const e = await env({ ZERNIO_API_KEY: "own" });
+  await runSchedule({}, e, ctx, zernio({ posts: [post("e1", "published", ago(2), "5lmvill")] }), NOW);
+  assert.equal(await e.DB.prepare("SELECT COUNT(*) AS n FROM posts").first("n"), 0);
+  assert.equal(await escapePending(e, e.DB, 0, NOW), 0);
 });
 
 test("hourly poll files each account's posts, queue and views under the right bot", async () => {

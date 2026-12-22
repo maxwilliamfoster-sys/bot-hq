@@ -14,15 +14,29 @@ const UNSENT = new Set(["scheduled", "publishing"]);
 // any other account isn't ours to watch.
 export const ZERNIO_ACCOUNTS = { "eagle.eyez.levelz": "eagle", "perc.cruncher": "perc",
   "mcfiddler.bob": "space",            // Space Edits' posts with a TikTok sound (Dec 2026); its others still go through Buffer
+  "5lmvill": "escape",                 // Escape Cup's match videos with a TikTok sound (Dec 2026), on the family workspace
   "iluvgarry": "niche", "ihatepercys": "niche" };   // niche house: renamed @ihatepercys -> @iluvgarry
 export const ZERNIO_BOTS = ["eagle", "perc", "niche", "space"];
-// Space also has a Buffer queue, which owns space_next_due: its Zernio queue gets its own key.
-const dueKey = bot => (bot === "space" ? "space_zernio_next_due" : `${bot}_next_due`);
+// The family's Zernio workspace has its own key (ZERNIO_API_KEY_FAMILY) and only Escape Cup on it.
+export const FAMILY_BOTS = ["escape"];
+export const familyEnv = env => ({ ...env, ZERNIO_API_KEY: env.ZERNIO_API_KEY_FAMILY });
+// Space and Escape also have a Buffer queue, which owns <bot>_next_due: their Zernio queue gets its own key.
+const TWO_QUEUES = new Set(["space", "escape"]);
+const dueKey = bot => (TWO_QUEUES.has(bot) ? `${bot}_zernio_next_due` : `${bot}_next_due`);
 
-// Space's next post, whichever queue it is in: the soonest one still to come.
-export async function spaceNextDue(db, now = new Date()) {
-  const due = [await getState(db, "space_next_due"), await getState(db, dueKey("space"))].filter(Boolean).sort();
+// The next post of a bot with two queues, whichever it is in: the soonest one still to come.
+export async function nextDue(db, bot, now = new Date()) {
+  const due = [await getState(db, `${bot}_next_due`), await getState(db, dueKey(bot))].filter(Boolean).sort();
   return due.find(d => Date.parse(d) > now.getTime()) || due.at(-1) || null;
+}
+export const spaceNextDue = (db, now) => nextDue(db, "space", now);
+
+// Posts waiting in both of Escape's queues, or null when that isn't known. buffer: its Buffer count (null = unknown).
+export async function escapePending(env, db, buffer, now = new Date()) {
+  if (buffer === null || !env.ZERNIO_API_KEY_FAMILY) return buffer;
+  const at = await getState(db, "escape_polled_at");
+  if (!at || now.getTime() - Date.parse(at) > 3 * 3600e3) return buffer || null;     // Zernio unknown: never call it empty
+  return buffer + Number((await getState(db, "escape_zernio_pending")) || 0);
 }
 
 async function zernioJson(env, fetchFn, path) {
@@ -47,12 +61,12 @@ export function parseZernioPosts(json) {
   }).filter(p => p.bot);
 }
 
-export async function pollZernio(env, db, fetchFn = fetch, now = new Date()) {
+export async function pollZernio(env, db, fetchFn = fetch, now = new Date(), bots = ZERNIO_BOTS) {
   if (!env.ZERNIO_API_KEY) return null;
   const q = new URLSearchParams({ limit: "100",
     fromDate: new Date(now.getTime() - WINDOW_D * DAY).toISOString(),
     toDate: new Date(now.getTime() + WINDOW_D * DAY).toISOString() });
-  const posts = parseZernioPosts(await zernioJson(env, fetchFn, `/posts?${q}`));
+  const posts = parseZernioPosts(await zernioJson(env, fetchFn, `/posts?${q}`)).filter(p => bots.includes(p.bot));
   const newPosts = [];
   for (const p of posts.filter(x => x.status === "published" && x.due)) {
     const post = { bot: p.bot, platform: "tiktok", external_id: p.id, posted_at: new Date(p.due).toISOString(),
@@ -61,9 +75,10 @@ export async function pollZernio(env, db, fetchFn = fetch, now = new Date()) {
     else if (p.url) await db.prepare("UPDATE posts SET url = COALESCE(url, ?) WHERE id = ?").bind(p.url, `${p.bot}:${p.id}`).run();
   }
   const queued = posts.filter(p => UNSENT.has(p.status) && p.due);
-  for (const bot of ZERNIO_BOTS) {
+  for (const bot of bots) {
     const ahead = queued.filter(p => p.bot === bot).map(p => p.due).filter(d => Date.parse(d) > now.getTime()).sort();
     await setState(db, dueKey(bot), ahead[0] || "");
+    if (bot === "escape") await setState(db, "escape_zernio_pending", ahead.length);
     await setState(db, `${bot}_polled_at`, now.toISOString());
   }
   const failed = posts.filter(p => FAILED.has(p.status) && p.due && now.getTime() - Date.parse(p.due) < NEWS_H * 3600e3);
@@ -71,16 +86,16 @@ export async function pollZernio(env, db, fetchFn = fetch, now = new Date()) {
 }
 
 // Numbers for recent posts only; a separate step, so a views problem can't hide a failed post.
-export async function pollZernioViews(env, db, fetchFn = fetch, now = new Date()) {
+export async function pollZernioViews(env, db, fetchFn = fetch, now = new Date(), bots = ZERNIO_BOTS) {
   if (!env.ZERNIO_API_KEY) return 0;
   const { results } = await db.prepare(
-    `SELECT id FROM posts WHERE bot IN (${ZERNIO_BOTS.map(() => "?").join(", ")}) AND posted_at > ?`)
-    .bind(...ZERNIO_BOTS, new Date(now.getTime() - WINDOW_D * DAY).toISOString()).all();
+    `SELECT id FROM posts WHERE bot IN (${bots.map(() => "?").join(", ")}) AND posted_at > ?`)
+    .bind(...bots, new Date(now.getTime() - WINDOW_D * DAY).toISOString()).all();
   if (!results.length) return 0;
   const ids = new Set(results.map(r => r.id));
   const json = await zernioJson(env, fetchFn, "/analytics?limit=100&page=1");
   const at = now.toISOString();
-  const rows = (json.posts || []).flatMap(p => ZERNIO_BOTS.map(bot => ({ id: `${bot}:${p.latePostId}`, a: p.analytics || {} })))
+  const rows = (json.posts || []).flatMap(p => bots.map(bot => ({ id: `${bot}:${p.latePostId}`, a: p.analytics || {} })))
     .filter(r => ids.has(r.id) && r.a.views != null);
   if (rows.length) {
     await db.batch(rows.map(({ id, a }) => snapshotStmt(db, id, at, {

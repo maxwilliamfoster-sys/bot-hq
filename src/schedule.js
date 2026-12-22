@@ -6,7 +6,7 @@ import { ukParts, valueAtAge, doingWell, postingGaps, stuckPosts, lowPosting, vi
 import { getState, setState } from "./settings.js";
 import { checkRuns } from "./watch/runs.js";
 import { pollStats } from "./watch/stats.js";
-import { pollZernio, pollZernioViews, spaceNextDue } from "./watch/zernio.js";
+import { FAMILY_BOTS, escapePending, familyEnv, pollZernio, pollZernioViews, spaceNextDue } from "./watch/zernio.js";
 import { thinPlan } from "./thin.js";
 import { refreshGate } from "./watch/gate.js";
 import { weeklyRadarCheck } from "./radar.js";
@@ -218,7 +218,7 @@ async function checkGaps(env, db, now) {
   }
   const at = await getState(db, "escape_pending_at");
   const fresh = at && now.getTime() - Date.parse(at) < 3 * H;      // stale count = unknown, not "empty"
-  const pending = fresh ? Number(await getState(db, "escape_pending")) : null;
+  const pending = await escapePending(env, db, fresh ? Number(await getState(db, "escape_pending")) : null, now);
   const chessLinked = !!(await db.prepare("SELECT 1 AS x FROM events WHERE bot = 'chess' AND at > ? LIMIT 1")
     .bind(new Date(now.getTime() - 7 * 24 * H).toISOString()).first("x"));
   const ctx = { chessLinked, bcfFeedAt: (await getState(db, "bcf_polled_at")) || null,
@@ -304,13 +304,15 @@ export async function runSchedule(event, env, ctx, fetchFn = fetch, now = new Da
   if (hourly) {
     const r = await step(env, now, "TikTok stats", () => pollStats(env, db, fetchFn, now, { youtube: false, buffer: true }));
     if (r?.newPosts?.length) await step(env, now, "new posts", () => announceNewPosts(env, r.newPosts, now));
-    const z = await step(env, now, "Zernio posts", () => pollZernio(env, db, fetchFn, now));
-    if (z) {
+    const zMain = await step(env, now, "Zernio posts", () => pollZernio(env, db, fetchFn, now));
+    const zFamily = await step(env, now, "family Zernio posts", () => pollZernio(familyEnv(env), db, fetchFn, now, FAMILY_BOTS));
+    for (const z of [zMain, zFamily].filter(Boolean)) {
       await step(env, now, "new posts", () => announceNewPosts(env, z.newPosts, now));
       await step(env, now, "failed posts", () => alertFailed(env, db, z.failed, now));
     }
     await step(env, now, "Zernio stats", () => pollZernioViews(env, db, fetchFn, now));
-    await step(env, now, "stuck posts", () => alertStuck(env, [...(r?.queued || []), ...(z?.queued || [])], now));
+    await step(env, now, "family Zernio stats", () => pollZernioViews(familyEnv(env), db, fetchFn, now, FAMILY_BOTS));
+    await step(env, now, "stuck posts", () => alertStuck(env, [r, zMain, zFamily].flatMap(x => x?.queued || []), now));
     await step(env, now, "posting gaps", () => checkGaps(env, db, now));
     await step(env, now, "PC heartbeats", () => checkHeartbeats(env, db, now));
     await step(env, now, "autopilot check-in", () => checkAutopilot(env, db, now));
